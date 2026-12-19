@@ -151,6 +151,8 @@ export function CheckInPage() {
   // demo: once this browser shows it cannot locate precisely (IP-based location), keep offering
   // the simulated fix, including for check-out after a simulated check-in
   const [poorLocation, setPoorLocation] = useState(false);
+  // demo: the browser could not locate at all, so the visitor places Demo HQ by clicking the map
+  const [pickOnMap, setPickOnMap] = useState(false);
 
   useEffect(() => {
     demoInfo().then((d) => setDemo(d.enabled));
@@ -161,12 +163,27 @@ export function CheckInPage() {
     setOutcome(null);
     setDemoBusy(true);
     try {
-      const f = await bestFix({
-        goodEnough: 30,
-        maxWaitMs: 10000,
-        onProgress: setFix,
-        seed: fix,
-      });
+      let f: Fix;
+      try {
+        f = await bestFix({
+          goodEnough: 30,
+          maxWaitMs: 15000,
+          onProgress: setFix,
+          seed: fix,
+          allowCoarse: true,
+        });
+      } catch (e) {
+        if (e instanceof GeoError && e.kind !== "INSECURE" && e.kind !== "UNSUPPORTED") {
+          setPoorLocation(true);
+          setPickOnMap(true);
+          showToast(
+            "Your browser could not share a location. Click the map where you are to place Demo HQ there.",
+            "warning",
+          );
+          return;
+        }
+        throw e;
+      }
       setFix(f);
       if (!tracking) startTracking();
       await api.post("/demo/office-here", {
@@ -187,6 +204,25 @@ export function CheckInPage() {
           "success",
         );
       }
+    } catch (e) {
+      setOutcome(explain(e));
+    } finally {
+      setDemoBusy(false);
+    }
+  }
+
+  /** Demo only: place Demo HQ where the visitor clicked on the map. */
+  async function placeOfficeAt(lat: number, lng: number) {
+    setPickOnMap(false);
+    setOutcome(null);
+    setDemoBusy(true);
+    try {
+      await api.post("/demo/office-here", { latitude: lat, longitude: lng, accuracy: 50 });
+      reload();
+      showToast(
+        'Demo HQ placed where you clicked. Your browser has no location, so use "Simulate GPS at Demo HQ" to check in.',
+        "success",
+      );
     } catch (e) {
       setOutcome(explain(e));
     } finally {
@@ -666,7 +702,20 @@ export function CheckInPage() {
                   : null
               }
               highlightOfficeId={inside ? near!.office.id : null}
+              onMapClick={pickOnMap ? placeOfficeAt : undefined}
+              className={pickOnMap ? "map-picking" : ""}
             />
+            {pickOnMap && (
+              <div className="row" style={{ gap: 8, alignItems: "center" }}>
+                <Badge tone="warning">Click the map where you are</Badge>
+                <span className="small muted">
+                  Demo HQ will be placed there.
+                </span>
+                <Button size="sm" variant="ghost" onClick={() => setPickOnMap(false)}>
+                  Cancel
+                </Button>
+              </div>
+            )}
             {fix && near ? (
               <div className="geo-readout">
                 <span>

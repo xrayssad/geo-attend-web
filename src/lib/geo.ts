@@ -23,9 +23,16 @@ export class GeoError extends Error {
  * for a few seconds gives the GPS time to settle.
  */
 export function bestFix(
-  opts: { goodEnough?: number; maxWaitMs?: number; onProgress?: (f: Fix) => void; seed?: Fix | null } = {},
+  opts: {
+    goodEnough?: number
+    maxWaitMs?: number
+    onProgress?: (f: Fix) => void
+    seed?: Fix | null
+    /** Also accept a network/cached reading (up to 10 min old): fine for placing a demo office, not for check-in. */
+    allowCoarse?: boolean
+  } = {},
 ): Promise<Fix> {
-  const { goodEnough = 25, maxWaitMs = 15000, onProgress, seed } = opts
+  const { goodEnough = 25, maxWaitMs = 15000, onProgress, seed, allowCoarse = false } = opts
   // A fix from the live preview that is fresh and good enough is used as is:
   // many browsers send no new position to a second watcher while the device is still.
   const fresh = seed && Date.now() - seed.timestamp < RECENT_MS ? seed : null
@@ -76,6 +83,10 @@ export function bestFix(
     // Also ask once for any reading from the last few seconds, so a position arrives even when the
     // device is still and the watcher stays silent. The server rejects fixes older than 2 minutes.
     navigator.geolocation.getCurrentPosition(onPos, onErr, { ...geoOpts, maximumAge: RECENT_MS })
+    // Desktops without GPS often never answer a high-accuracy request; a plain one returns a Wi-Fi/IP estimate.
+    if (allowCoarse) {
+      navigator.geolocation.getCurrentPosition(onPos, onErr, { enableHighAccuracy: false, maximumAge: 600000, timeout: maxWaitMs })
+    }
 
     const timer = setTimeout(() => {
       finish(() =>
