@@ -1,177 +1,273 @@
-import { FormEvent, useEffect, useState } from "react";
-import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
-import { Eye, EyeOff, LogIn, PlayCircle } from "lucide-react";
-import { homeFor, useAuth } from "@/lib/auth";
-import { ApiError, errorMessage } from "@/lib/api";
-import { Button, Field } from "@/shared/ui/kit";
-import { AuthHero } from "./AuthHero";
-import { demoInfo, DemoInfo } from "@/lib/demo";
+import { FormEvent, useEffect, useState } from 'react'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { Eye, EyeOff } from 'lucide-react'
+import { homeFor, useAuth } from '@/lib/auth'
+import { api, ApiError, errorMessage } from '@/lib/api'
+import { demoInfo, DemoInfo } from '@/lib/demo'
+import './terminal-login.css'
+
+type ApiState = { kind: 'checking' } | { kind: 'waking' } | { kind: 'online'; ms: number } | { kind: 'offline' }
+
+function PinMark({ className, size }: { className?: string; size?: number }) {
+  return (
+    <svg className={className} width={size} height={size} viewBox="0 0 100 100" fill="currentColor" aria-hidden="true">
+      <path d="M50 4C31.8 4 17 18.6 17 36.6 17 61 50 96 50 96s33-35 33-59.4C83 18.6 68.2 4 50 4zm0 46a13.5 13.5 0 1 1 0-27 13.5 13.5 0 0 1 0 27z" />
+    </svg>
+  )
+}
+
+const pad = (n: number) => String(n).padStart(2, '0')
+const hms = (s: number) => `${pad(Math.floor(s / 3600))}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`
+
+/** Wall clock + seconds since the page opened, for the status bar and the side panel. */
+function useTicker() {
+  const [start] = useState(() => Date.now())
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [])
+  return {
+    clock: new Date(now).toLocaleTimeString('en-GB', { hour12: false }),
+    session: hms(Math.floor((now - start) / 1000)),
+  }
+}
 
 export function LoginPage() {
-  const { user, login } = useAuth();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [show, setShow] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(
-    (location.state as { notice?: string } | null)?.notice ?? null,
-  );
+  const { user, login } = useAuth()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [show, setShow] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>((location.state as { notice?: string } | null)?.notice ?? null)
+  const [demo, setDemo] = useState<DemoInfo | null>(null)
+  const [role, setRole] = useState<string | null>(null)
+  const [apiState, setApiState] = useState<ApiState>({ kind: 'checking' })
+  const { clock, session } = useTicker()
 
-  const [demo, setDemo] = useState<DemoInfo | null>(null);
-  const [waking, setWaking] = useState(false);
-
-  // Also wakes the free-tier server: if it is asleep, say so instead of looking broken.
+  // Pings the API (which also wakes a sleeping free-tier server) and loads the demo accounts.
   useEffect(() => {
-    let done = false;
-    const t = setTimeout(() => !done && setWaking(true), 2500);
-    demoInfo().then((d) => {
-      done = true;
-      clearTimeout(t);
-      setWaking(false);
-      setDemo(d);
-    });
-    return () => clearTimeout(t);
-  }, []);
+    let done = false
+    const started = performance.now()
+    const slow = setTimeout(() => !done && setApiState({ kind: 'waking' }), 2500)
+    api
+      .get('/health')
+      .then(() => setApiState({ kind: 'online', ms: Math.round(performance.now() - started) }))
+      .catch(() => setApiState({ kind: 'offline' }))
+      .finally(() => {
+        done = true
+        clearTimeout(slow)
+      })
+    demoInfo().then(setDemo)
+    return () => clearTimeout(slow)
+  }, [])
 
-  if (user) return <Navigate to={homeFor(user.role)} replace />;
+  if (user) return <Navigate to={homeFor(user.role)} replace />
 
-  async function signIn(mail: string, pass: string) {
-    setBusy(true);
-    setError(null);
-    setNotice(null);
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    setNotice(null)
     try {
-      const res = await login(mail.trim(), pass);
+      const res = await login(email.trim(), password)
       if (!res.token) {
-        setNotice(
-          res.message ??
-            "Your account is waiting for approval by an administrator.",
-        );
-        return;
+        setNotice(res.message ?? 'Your account is waiting for approval by an administrator.')
+        return
       }
-      const from = (location.state as { from?: string } | null)?.from;
-      navigate(
-        from && from.startsWith("/app") ? from : homeFor(res.user.role),
-        { replace: true },
-      );
+      const from = (location.state as { from?: string } | null)?.from
+      navigate(from && from.startsWith('/app') ? from : homeFor(res.user.role), { replace: true })
     } catch (err) {
-      setError(
-        err instanceof ApiError && err.status === 0
-          ? err.message
-          : errorMessage(err),
-      );
+      setError(err instanceof ApiError && err.status === 0 ? err.message : errorMessage(err))
     } finally {
-      setBusy(false);
+      setBusy(false)
     }
   }
 
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    signIn(email, password);
+  function pickRole(r: string) {
+    const acc = demo?.accounts.find(a => a.role === r)
+    if (!acc) return
+    setRole(r)
+    setEmail(acc.email)
+    setPassword(demo?.password ?? '')
+    setError(null)
   }
 
+  const status =
+    apiState.kind === 'online'
+      ? { cls: 'tl-ok', label: 'API ONLINE', info: `online · ${apiState.ms} ms` }
+      : apiState.kind === 'waking'
+        ? { cls: 'tl-warn', label: 'WAKING SERVER', info: 'waking up…' }
+        : apiState.kind === 'offline'
+          ? { cls: 'tl-bad', label: 'API OFFLINE', info: 'unreachable' }
+          : { cls: 'tl-warn', label: 'CONNECTING', info: 'checking…' }
+
   return (
-    <div className="auth">
-      <AuthHero />
-      <div className="auth-panel">
-        <form className="auth-form" onSubmit={submit} noValidate>
-          <div>
-            <h2>Sign in</h2>
-            <p className="muted">Use the email your employer registered.</p>
-          </div>
-          {waking && (
-            <div className="alert alert-info">
-              The server is waking up (free hosting sleeps when idle). This can
-              take up to a minute.
+    <div className="tl">
+      <div className="tl-grid" />
+      <div className="tl-scan" />
+
+      <header className="tl-bar">
+        <div className="tl-brand">
+          <PinMark size={14} />
+          <b>GEOATTEND</b>
+          <span className="tl-sub">VERIFIED ATTENDANCE // ACCESS CONTROL</span>
+        </div>
+        <div className="tl-meta">
+          <span className={status.cls}>
+            <span className="tl-dot" />
+            {status.label}
+          </span>
+          <span className="tl-clock">{clock}</span>
+        </div>
+      </header>
+
+      <main className="tl-stage">
+        <div className="tl-panel">
+          <section className="tl-identity">
+            <div>
+              <PinMark className="tl-logo" />
+              <div className="tl-eyebrow">ATTENDANCE · GEOFENCED</div>
+              <h1>
+                Sign in to check in
+                <br />
+                from inside the office.
+              </h1>
+              <p>
+                Check-ins are verified against the office GPS geofence, device and network. Every attempt, accepted or
+                refused, is logged for audit.
+              </p>
             </div>
-          )}
-          {demo?.enabled && (
-            <div className="alert alert-info" style={{ display: "block" }}>
-              <div className="row" style={{ gap: 6, marginBottom: 8 }}>
-                <PlayCircle size={16} /> <strong>Live demo</strong>: sign in
-                with one click as
+            <div className="tl-sysinfo">
+              <div>
+                <span>api</span>
+                <span className={status.cls}>{status.info}</span>
               </div>
-              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                {demo.accounts.map((a) => (
-                  <Button
-                    key={a.email}
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    disabled={busy}
-                    title={`${a.name} (${a.email})`}
-                    onClick={() => {
-                      setEmail(a.email);
-                      setPassword(demo.password ?? "");
-                      signIn(a.email, demo.password ?? "");
+              <div>
+                <span>geofence</span>
+                <span>gps · radius · ip</span>
+              </div>
+              <div>
+                <span>mode</span>
+                <span>{demo?.enabled ? 'public demo' : 'production'}</span>
+              </div>
+              <div>
+                <span>session</span>
+                <span>{session}</span>
+              </div>
+            </div>
+          </section>
+
+          <div className="tl-divider" />
+
+          <section className="tl-login">
+            <div className="tl-head">auth@geoattend ~ login</div>
+
+            {demo?.enabled && (
+              <>
+                <div className="tl-roles" role="group" aria-label="Demo account">
+                  {demo.accounts.map(a => (
+                    <button
+                      key={a.role}
+                      type="button"
+                      className={role === a.role ? 'active' : ''}
+                      aria-pressed={role === a.role}
+                      title={`${a.name} (${a.email})`}
+                      disabled={busy}
+                      onClick={() => pickRole(a.role)}
+                    >
+                      {a.role}
+                    </button>
+                  ))}
+                </div>
+                <div className="tl-roles-note">
+                  live demo: pick a role to fill in its account · password <code>{demo.password}</code>
+                </div>
+              </>
+            )}
+
+            {apiState.kind === 'waking' && (
+              <div className="tl-msg warn" role="status">
+                <b>[WAIT]</b>The server is waking up (free hosting sleeps when idle). This can take up to a minute.
+              </div>
+            )}
+            {notice && (
+              <div className="tl-msg" role="status">
+                <b>[INFO]</b>
+                {notice}
+              </div>
+            )}
+            {error && (
+              <div className="tl-msg err" role="alert">
+                <b>[ERR]</b>
+                {error}
+              </div>
+            )}
+
+            <form onSubmit={submit} noValidate style={{ display: 'flex', flexDirection: 'column' }}>
+              <div className="tl-field">
+                <label htmlFor="tl-email">Email</label>
+                <div className="tl-row">
+                  <span>~$</span>
+                  <input
+                    id="tl-email"
+                    type="email"
+                    inputMode="email"
+                    autoComplete="username"
+                    placeholder="you@company.com"
+                    value={email}
+                    onChange={e => {
+                      setEmail(e.target.value)
+                      setRole(null)
                     }}
+                    required
+                    autoFocus
+                  />
+                </div>
+              </div>
+              <div className="tl-field">
+                <label htmlFor="tl-pass">Password</label>
+                <div className="tl-row">
+                  <span>#</span>
+                  <input
+                    id="tl-pass"
+                    type={show ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    placeholder="••••••••••"
+                    value={password}
+                    onChange={e => setPassword(e.target.value)}
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="tl-eye"
+                    aria-label={show ? 'Hide password' : 'Show password'}
+                    onClick={() => setShow(s => !s)}
                   >
-                    {a.role.charAt(0) + a.role.slice(1).toLowerCase()}
-                  </Button>
-                ))}
+                    {show ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
               </div>
-              <div className="small" style={{ marginTop: 8, opacity: 0.85 }}>
-                Password for all: <code>{demo.password}</code>. Demo data resets
-                when the server restarts.
-              </div>
-            </div>
-          )}
-          {notice && <div className="alert alert-info">{notice}</div>}
-          {error && <div className="alert alert-danger">{error}</div>}
-          <Field label="Email">
-            <input
-              className="input"
-              type="email"
-              autoComplete="username"
-              inputMode="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              autoFocus
-            />
-          </Field>
-          <Field label="Password">
-            <div style={{ position: "relative" }}>
-              <input
-                className="input"
-                type={show ? "text" : "password"}
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                style={{ paddingRight: 40 }}
-              />
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={show ? "Hide password" : "Show password"}
-                onClick={() => setShow((s) => !s)}
-                style={{
-                  position: "absolute",
-                  right: 6,
-                  top: "50%",
-                  transform: "translateY(-50%)",
-                }}
-              >
-                {show ? <EyeOff size={16} /> : <Eye size={16} />}
+              <button type="submit" className="tl-submit" disabled={busy || !email || !password}>
+                {busy ? 'Verifying…' : 'Authenticate'}
               </button>
+            </form>
+
+            <div className="tl-foot">
+              <span className="tl-await">
+                {busy ? 'verifying credentials' : 'awaiting credentials'}
+                <span className="tl-cursor" />
+              </span>
+              <p>
+                new employee? <Link to="/register">create an account</Link>
+              </p>
             </div>
-          </Field>
-          <Button
-            type="submit"
-            size="lg"
-            loading={busy}
-            disabled={!email || !password}
-          >
-            {!busy && <LogIn size={16} />} Sign in
-          </Button>
-          <p className="muted small" style={{ textAlign: "center" }}>
-            New employee? <Link to="/register">Create an account</Link>
-          </p>
-        </form>
-      </div>
+          </section>
+        </div>
+      </main>
     </div>
-  );
+  )
 }
