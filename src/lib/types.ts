@@ -49,6 +49,9 @@ export interface Office {
   workDays: DayOfWeek[]
   allowedIps: string | null
   requireCheckoutInside: boolean
+  /** "Name (Role)" of whoever last created or changed the office */
+  updatedBy?: string | null
+  updatedAt?: string | null
 }
 
 export interface Attendance {

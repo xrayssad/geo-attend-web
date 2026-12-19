@@ -4,6 +4,7 @@ import { api, ApiError, errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { bestFix } from '@/lib/geo'
 import { fmtTime } from './util'
+import { fmtDateTime } from '@/lib/format'
 import { DAYS, type DayOfWeek, type Office } from '@/lib/types'
 import { useAsync } from '@/lib/useAsync'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Loading, Modal, PageHeader } from '@/shared/ui/kit'
@@ -13,7 +14,8 @@ import { useToast } from '@/shared/ui/Toast'
 const short = (d: DayOfWeek) => d.charAt(0) + d.slice(1, 3).toLowerCase()
 
 export function OfficesPage() {
-  const { isAdmin } = useAuth()
+  // admins and managers both place and maintain offices
+  const { isStaff: canManage } = useAuth()
   const { showToast } = useToast()
   const { data, error, loading, reload } = useAsync(() => api.get<Office[]>('/admin/locations'), [])
   const [editing, setEditing] = useState<Office | 'new' | null>(null)
@@ -38,7 +40,7 @@ export function OfficesPage() {
       <PageHeader
         title="Offices"
         subtitle="Each office is a circle on the map. Check-ins are accepted only inside it."
-        actions={isAdmin && <Button onClick={() => setEditing('new')}><Plus size={16} /> Add office</Button>}
+        actions={canManage && <Button onClick={() => setEditing('new')}><Plus size={16} /> Add office</Button>}
       />
       {error && <ErrorBox message={error} onRetry={reload} />}
       {loading && !data ? (
@@ -61,8 +63,8 @@ export function OfficesPage() {
                   actions={
                     <>
                       <Button variant="ghost" size="sm" onClick={() => setFocus(focus === o.id ? null : o.id)}>{focus === o.id ? 'Show all' : 'Show on map'}</Button>
-                      {isAdmin && <Button variant="ghost" size="sm" onClick={() => setEditing(o)} aria-label="Edit"><Pencil size={14} /></Button>}
-                      {isAdmin && <Button variant="ghost" size="sm" onClick={() => remove(o)} aria-label="Delete"><Trash2 size={14} /></Button>}
+                      {canManage && <Button variant="ghost" size="sm" onClick={() => setEditing(o)} aria-label="Edit"><Pencil size={14} /></Button>}
+                      {canManage && <Button variant="ghost" size="sm" onClick={() => remove(o)} aria-label="Delete"><Trash2 size={14} /></Button>}
                     </>
                   }
                 >
@@ -74,6 +76,12 @@ export function OfficesPage() {
                     <dt>Days</dt><dd>{DAYS.filter(d => o.workDays.includes(d)).map(short).join(' ')}</dd>
                     <dt><Wifi size={12} /> Network</dt><dd>{o.allowedIps || 'Any'}</dd>
                     <dt>Check-out</dt><dd>{o.requireCheckoutInside ? 'Must be inside' : 'Anywhere'}</dd>
+                    {o.updatedBy && (
+                      <>
+                        <dt>Last changed</dt>
+                        <dd style={{ fontFamily: 'inherit' }}>{o.updatedBy}{o.updatedAt ? ` · ${fmtDateTime(o.updatedAt)}` : ''}</dd>
+                      </>
+                    )}
                   </dl>
                 </Card>
               ))}
