@@ -46,6 +46,8 @@ type Phase = "idle" | "locating" | "sending";
 
 interface Outcome {
   ok: boolean;
+  /** Server reject reason, or "GEO" when the browser could not locate at all */
+  code?: string;
   title: string;
   message: string;
   hint?: string;
@@ -87,7 +89,12 @@ function localEpoch(dt: string) {
 
 function explain(e: unknown): Outcome {
   if (e instanceof GeoError) {
-    return { ok: false, title: "Location unavailable", message: e.message };
+    return {
+      ok: false,
+      code: "GEO",
+      title: "Location unavailable",
+      message: e.message,
+    };
   }
   if (e instanceof ApiError) {
     const d = e.details as Record<string, number | string | undefined>;
@@ -119,7 +126,7 @@ function explain(e: unknown): Outcome {
           "Turn off any location-faking apps or VPN location tools. This attempt has been logged.";
         break;
     }
-    return { ok: false, title, message: e.message, hint };
+    return { ok: false, code: e.code, title, message: e.message, hint };
   }
   return { ok: false, title: "Something went wrong", message: errorMessage(e) };
 }
@@ -141,6 +148,9 @@ export function CheckInPage() {
   const watchRef = useRef<number | null>(null);
   const [demo, setDemo] = useState(false);
   const [demoBusy, setDemoBusy] = useState(false);
+  // demo: once this browser shows it cannot locate precisely (IP-based location), keep offering
+  // the simulated fix, including for check-out after a simulated check-in
+  const [poorLocation, setPoorLocation] = useState(false);
 
   useEffect(() => {
     demoInfo().then((d) => setDemo(d.enabled));
@@ -165,10 +175,18 @@ export function CheckInPage() {
         accuracy: f.accuracy,
       });
       reload();
-      showToast(
-        "Demo HQ moved to your location. Now press Check in.",
-        "success",
-      );
+      const max = data?.maxAccuracyMeters ?? 100;
+      if (f.accuracy > max) {
+        showToast(
+          `Your browser could only locate you to ±${formatDistance(f.accuracy)} (by IP address, no GPS). Use "Simulate GPS at Demo HQ" instead.`,
+          "warning",
+        );
+      } else {
+        showToast(
+          "Demo HQ moved to your location. Now press Check in.",
+          "success",
+        );
+      }
     } catch (e) {
       setOutcome(explain(e));
     } finally {
@@ -197,6 +215,16 @@ export function CheckInPage() {
       return active.filter((o) => o.id === user.assignedLocationId);
     return active;
   }, [data, user]);
+
+  useEffect(() => {
+    const max = data?.maxAccuracyMeters ?? 100;
+    if (
+      (fix && fix.accuracy > max) ||
+      outcome?.code === "LOW_ACCURACY" ||
+      outcome?.code === "GEO"
+    )
+      setPoorLocation(true);
+  }, [fix, outcome, data?.maxAccuracyMeters]);
 
   const att: Attendance | null = data?.attendance ?? null;
   const checkedIn = !!att?.checkInTime;
@@ -252,19 +280,33 @@ export function CheckInPage() {
     return () => document.removeEventListener("visibilitychange", onVis);
   }, [reload]);
 
-  async function punch(kind: "check-in" | "check-out") {
+  /**
+   * Demo only: a pretend GPS fix at the demo office, for visitors whose browser can only locate
+   * them by IP address (hundreds of km). The note marks the record as simulated for admins.
+   */
+  function simulatedFix(): Fix | null {
+    const o = offices.find((x) => x.name === "Demo HQ") ?? offices[0];
+    return o
+      ? { latitude: o.latitude, longitude: o.longitude, accuracy: 10, timestamp: Date.now() }
+      : null;
+  }
+
+  async function punch(kind: "check-in" | "check-out", simulate = false) {
     setOutcome(null);
     setPhase("locating");
     try {
       const max = data?.maxAccuracyMeters ?? 100;
-      const f = await bestFix({
-        goodEnough: Math.min(20, max / 2),
-        maxWaitMs: 15000,
-        onProgress: setFix,
-        seed: fix,
-      });
+      const sim = simulate ? simulatedFix() : null;
+      const f =
+        sim ??
+        (await bestFix({
+          goodEnough: Math.min(20, max / 2),
+          maxWaitMs: 15000,
+          onProgress: setFix,
+          seed: fix,
+        }));
       setFix(f);
-      if (!tracking) startTracking();
+      if (!tracking && !sim) startTracking();
       setPhase("sending");
       const res = await api.post<Attendance>(`/attendance/${kind}`, {
         latitude: f.latitude,
@@ -273,7 +315,13 @@ export function CheckInPage() {
         positionTimestamp: f.timestamp,
         clientTimestamp: Date.now(),
         deviceId: deviceId(),
-        notes: kind === "check-in" && notes.trim() ? notes.trim() : undefined,
+        notes: sim
+          ? kind === "check-in"
+            ? `[Simulated GPS: demo] ${notes.trim()}`.trim()
+            : "[Simulated GPS check-out: demo]"
+          : kind === "check-in" && notes.trim()
+            ? notes.trim()
+            : undefined,
       });
       setData((d) => (d ? { ...d, attendance: res, deviceBound: true } : d));
       const msg =
@@ -378,11 +426,33 @@ export function CheckInPage() {
                 to see it refused, then move the office to where you are and
                 check in again.
               </p>
+              {poorLocation && (
+                <p className="small text-warning">
+                  This browser cannot get a precise location (it is probably
+                  locating you by IP address, without GPS or Wi-Fi). Use{" "}
+                  <b>Simulate GPS at Demo HQ</b> to see the rest of the flow;
+                  the record is marked as simulated.
+                </p>
+              )}
               <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
                 <Button size="sm" onClick={moveOfficeHere} loading={demoBusy}>
                   {!demoBusy && <MapPin size={14} />} Move Demo HQ to my
                   location
                 </Button>
+                {poorLocation && !checkedOut && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      punch(checkedIn ? "check-out" : "check-in", true)
+                    }
+                    loading={busy}
+                    title="For browsers that cannot get a real GPS fix"
+                  >
+                    {!busy && <Crosshair size={14} />} Simulate GPS at Demo HQ
+                    ({checkedIn ? "check out" : "check in"})
+                  </Button>
+                )}
                 {checkedIn && (
                   <Button
                     size="sm"
