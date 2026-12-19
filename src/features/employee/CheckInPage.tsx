@@ -282,7 +282,7 @@ export function CheckInPage() {
 
   /**
    * Demo only: a pretend GPS fix at the demo office, for visitors whose browser can only locate
-   * them by IP address (hundreds of km). The note marks the record as simulated for admins.
+   * them by IP address (hundreds of km). The server marks the record and security log as simulated.
    */
   function simulatedFix(): Fix | null {
     const o = offices.find((x) => x.name === "Demo HQ") ?? offices[0];
@@ -315,13 +315,9 @@ export function CheckInPage() {
         positionTimestamp: f.timestamp,
         clientTimestamp: Date.now(),
         deviceId: deviceId(),
-        notes: sim
-          ? kind === "check-in"
-            ? `[Simulated GPS: demo] ${notes.trim()}`.trim()
-            : "[Simulated GPS check-out: demo]"
-          : kind === "check-in" && notes.trim()
-            ? notes.trim()
-            : undefined,
+        notes: kind === "check-in" && notes.trim() ? notes.trim() : undefined,
+        // the server accepts this only in demo mode and marks the record as simulated
+        simulated: sim ? true : undefined,
       });
       setData((d) => (d ? { ...d, attendance: res, deviceBound: true } : d));
       const msg =
