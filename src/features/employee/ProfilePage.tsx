@@ -62,12 +62,13 @@ export function ProfilePage() {
           <Card>
             <div className="row" style={{ gap: 14 }}>
               <Avatar name={user.fullName} />
-              <div>
-                <h2>{user.fullName}</h2>
-                <div className="muted small">{user.email}</div>
+              <div style={{ minWidth: 0 }}>
+                <div className="row-wrap" style={{ gap: 8 }}>
+                  <h2>{user.fullName}</h2>
+                  <RoleBadge role={user.role} />
+                </div>
+                <div className="muted small" style={{ marginTop: 2 }}>{user.email}</div>
               </div>
-              <span className="spacer" />
-              <RoleBadge role={user.role} />
             </div>
             <div className="divider" style={{ margin: '16px 0' }} />
             <dl className="kv">

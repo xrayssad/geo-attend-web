@@ -62,7 +62,7 @@ export function HistoryPage() {
         s && (
           <div className="stack">
             <div className="stats">
-              <Stat label="Attendance" value={`${s.attendanceRate}%`} sub={`${s.present + s.late} of ${s.workingDays} working days`} tone="accent" />
+              <Stat label="Attendance" value={`${s.attendanceRate}%`} sub={`${s.present} of ${s.workingDays} working days`} tone="accent" />
               <Stat label="Punctuality" value={`${s.punctualityRate}%`} sub={`${s.late} late arrival${s.late === 1 ? '' : 's'}`} tone="success" />
               <Stat label="Absent" value={s.absent} sub={`${s.onLeave} day${s.onLeave === 1 ? '' : 's'} on leave`} tone="danger" />
               <Stat label="Hours worked" value={fmtMinutes(s.totalWorkedMinutes)} sub={`Avg. arrival ${s.averageCheckIn ?? '—'}`} tone="info" />

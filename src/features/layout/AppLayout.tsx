@@ -1,14 +1,15 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
   BarChart3, CalendarDays, CalendarRange, ClipboardList, FileSpreadsheet, History, LogOut, MapPin, MapPinned,
-  MoreHorizontal, PenSquare, ShieldAlert, UserCircle, Users,
+  Menu, PenSquare, ShieldAlert, UserCircle, Users, X,
 } from 'lucide-react'
 import { useAuth } from '@/lib/auth'
 import { api } from '@/lib/api'
 import type { Dashboard } from '@/lib/types'
 import { Avatar } from '@/shared/ui/kit'
 import { titleCase } from '@/lib/format'
+import { labelTables } from '@/lib/tableLabels'
 
 interface Item {
   to: string
@@ -21,10 +22,25 @@ interface Item {
 export function AppLayout() {
   const { user, logout, isStaff, isAdmin } = useAuth()
   const [counts, setCounts] = useState({ leaves: 0, accounts: 0 })
-  const [moreOpen, setMoreOpen] = useState(false)
+  const [navOpen, setNavOpen] = useState(false)
   const location = useLocation()
+  const mainRef = useRef<HTMLElement>(null)
 
-  useEffect(() => setMoreOpen(false), [location.pathname])
+  useEffect(() => (mainRef.current ? labelTables(mainRef.current) : undefined), [])
+
+  useEffect(() => setNavOpen(false), [location.pathname])
+
+  // Phones: while the drawer is open, Escape closes it and the page behind does not scroll.
+  useEffect(() => {
+    if (!navOpen) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setNavOpen(false)
+    document.addEventListener('keydown', onKey)
+    document.body.classList.add('nav-locked')
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.body.classList.remove('nav-locked')
+    }
+  }, [navOpen])
 
   // Badge counts for things waiting on a manager.
   useEffect(() => {
@@ -72,18 +88,19 @@ export function AppLayout() {
     </NavLink>
   )
 
-  // Phones: the four most used destinations, everything else behind "More".
-  const primary: Item[] = isStaff ? [mine[0], manage[0], manage[2], mine[1]] : mine.slice(0, 4)
-  const rest = [...mine, ...manage].filter(i => !primary.includes(i))
+  const waiting = [...mine, ...manage].reduce((n, i) => n + (i.count ?? 0), 0)
 
   return (
     <div className="shell">
-      <aside className="sidebar">
+      <aside id="app-nav" className={`sidebar ${navOpen ? 'open' : ''}`} aria-label="Main navigation">
         <div className="brand">
           <div className="brand-mark">
             <MapPin size={16} />
           </div>
           <span className="brand-name">GeoAttend</span>
+          <button type="button" className="icon-btn nav-close" onClick={() => setNavOpen(false)} aria-label="Close menu">
+            <X size={20} />
+          </button>
         </div>
         <nav className="nav">
           {isStaff && <div className="nav-section">Me</div>}
@@ -106,32 +123,35 @@ export function AppLayout() {
         </div>
       </aside>
 
-      <main className="main">
+      {navOpen && <div className="nav-backdrop" onClick={() => setNavOpen(false)} />}
+
+      <header className="topbar">
+        <button
+          type="button"
+          className="icon-btn nav-toggle"
+          onClick={() => setNavOpen(true)}
+          aria-label="Open menu"
+          aria-controls="app-nav"
+          aria-expanded={navOpen}
+        >
+          <Menu size={22} />
+          {waiting > 0 && <span className="nav-dot" />}
+        </button>
+        <div className="brand-mark">
+          <MapPin size={15} />
+        </div>
+        <span className="brand-name">GeoAttend</span>
+        <span className="spacer" />
+        <div className="topbar-me">
+          <div className="me-name">{user.fullName}</div>
+          <div className="me-role">{titleCase(user.role)}</div>
+        </div>
+        <Avatar name={user.fullName} />
+      </header>
+
+      <main className="main" ref={mainRef}>
         <Outlet />
       </main>
-
-      <nav className="bottom-nav">
-        {primary.map(i => (
-          <NavLink key={i.to} to={i.to} end={i.end} className={({ isActive }) => (isActive ? 'active' : '')}>
-            <i.icon size={20} strokeWidth={1.75} />
-            {i.label.split(' ')[0]}
-          </NavLink>
-        ))}
-        <button type="button" onClick={() => setMoreOpen(o => !o)} aria-expanded={moreOpen}>
-          <MoreHorizontal size={20} />
-          More
-        </button>
-      </nav>
-      {moreOpen && (
-        <div className="more-menu">
-          {rest.map(link)}
-          <div className="divider" />
-          <button type="button" className="nav-link" onClick={logout}>
-            <LogOut size={17} strokeWidth={1.75} />
-            Sign out
-          </button>
-        </div>
-      )}
     </div>
   )
 }
