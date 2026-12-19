@@ -1,21 +1,26 @@
 import { FormEvent, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { UserPlus } from 'lucide-react'
+import { Eye, EyeOff } from 'lucide-react'
 import { api, ApiError, errorMessage } from '@/lib/api'
 import type { AuthResponse } from '@/lib/types'
-import { Button, Field } from '@/shared/ui/kit'
-import { AuthHero } from './AuthHero'
+import { TerminalAuth, TermField } from './TerminalAuth'
 
 const PASSWORD_RE = /^(?=.*[A-Za-z])(?=.*\d).{8,100}$/
 
+type Form = { fullName: string; email: string; employeeCode: string; phone: string; department: string; password: string; confirm: string }
+
 export function RegisterPage() {
   const navigate = useNavigate()
-  const [form, setForm] = useState({ fullName: '', email: '', employeeCode: '', phone: '', department: '', password: '', confirm: '' })
+  const [form, setForm] = useState<Form>({ fullName: '', email: '', employeeCode: '', phone: '', department: '', password: '', confirm: '' })
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [show, setShow] = useState(false)
 
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm(f => ({ ...f, [k]: e.target.value }))
+  const set = (k: keyof Form) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    setForm(f => ({ ...f, [k]: e.target.value }))
+    if (errors[k]) setErrors(({ [k]: _gone, ...rest }) => rest)
+  }
 
   function validate() {
     const e: Record<string, string> = {}
@@ -53,47 +58,99 @@ export function RegisterPage() {
     }
   }
 
+  const aria = (k: keyof Form) => (errors[k] ? { 'aria-invalid': true, 'aria-describedby': `reg-${k}-err` } : {})
+
   return (
-    <div className="auth">
-      <AuthHero />
-      <div className="auth-panel">
-        <form className="auth-form" onSubmit={submit} noValidate style={{ maxWidth: 440 }}>
-          <div>
-            <h2>Create your account</h2>
-            <p className="muted">An administrator approves new accounts before first use.</p>
-          </div>
-          {error && <div className="alert alert-danger">{error}</div>}
-          <div className="form-grid">
-            <Field label="Full name" error={errors.fullName} className="span-2">
-              <input className="input" autoComplete="name" value={form.fullName} onChange={set('fullName')} autoFocus />
-            </Field>
-            <Field label="Work email" error={errors.email} className="span-2">
-              <input className="input" type="email" autoComplete="email" inputMode="email" value={form.email} onChange={set('email')} />
-            </Field>
-            <Field label="Employee number" error={errors.employeeCode}>
-              <input className="input" value={form.employeeCode} onChange={set('employeeCode')} />
-            </Field>
-            <Field label="Phone (optional)" error={errors.phone}>
-              <input className="input" type="tel" autoComplete="tel" value={form.phone} onChange={set('phone')} />
-            </Field>
-            <Field label="Department (optional)" error={errors.department} className="span-2">
-              <input className="input" value={form.department} onChange={set('department')} />
-            </Field>
-            <Field label="Password" error={errors.password} hint="At least 8 characters, with a letter and a number">
-              <input className="input" type="password" autoComplete="new-password" value={form.password} onChange={set('password')} />
-            </Field>
-            <Field label="Confirm password" error={errors.confirm}>
-              <input className="input" type="password" autoComplete="new-password" value={form.confirm} onChange={set('confirm')} />
-            </Field>
-          </div>
-          <Button type="submit" size="lg" loading={busy}>
-            {!busy && <UserPlus size={16} />} Create account
-          </Button>
-          <p className="muted small" style={{ textAlign: 'center' }}>
-            Already registered? <Link to="/login">Sign in</Link>
-          </p>
-        </form>
+    <TerminalAuth
+      wide
+      eyebrow="REGISTRATION · NEW EMPLOYEE"
+      title={
+        <>
+          Request access to
+          <br />
+          your attendance account.
+        </>
+      }
+      blurb="Register with your work email and employee number. An administrator reviews every new account before it can sign in or check in."
+      info={[
+        ['approval', 'admin required'],
+        ['password', '8+ chars · letter · digit'],
+      ]}
+      prompt="register@geoattend ~ new-user"
+    >
+      {error && (
+        <div className="tl-msg err" role="alert">
+          <b>[ERR]</b>
+          {error}
+        </div>
+      )}
+
+      <form onSubmit={submit} noValidate className="tl-form">
+        <div className="tl-grid2">
+          <TermField id="reg-fullName" label="Full name" glyph=">" error={errors.fullName} span2>
+            <input id="reg-fullName" autoComplete="name" placeholder="Jane Doe" value={form.fullName} onChange={set('fullName')} autoFocus {...aria('fullName')} />
+          </TermField>
+          <TermField id="reg-email" label="Work email" glyph="~$" error={errors.email} span2>
+            <input
+              id="reg-email"
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              placeholder="you@company.com"
+              value={form.email}
+              onChange={set('email')}
+              {...aria('email')}
+            />
+          </TermField>
+          <TermField id="reg-employeeCode" label="Employee no." glyph="id" error={errors.employeeCode}>
+            <input id="reg-employeeCode" placeholder="EMP-042" value={form.employeeCode} onChange={set('employeeCode')} {...aria('employeeCode')} />
+          </TermField>
+          <TermField id="reg-phone" label="Phone (optional)" glyph="+" error={errors.phone}>
+            <input id="reg-phone" type="tel" autoComplete="tel" placeholder="255 7xx xxx xxx" value={form.phone} onChange={set('phone')} {...aria('phone')} />
+          </TermField>
+          <TermField id="reg-department" label="Department (optional)" glyph="/" error={errors.department} span2>
+            <input id="reg-department" placeholder="engineering" value={form.department} onChange={set('department')} {...aria('department')} />
+          </TermField>
+          <TermField id="reg-password" label="Password" glyph="#" error={errors.password}>
+            <input
+              id="reg-password"
+              type={show ? 'text' : 'password'}
+              autoComplete="new-password"
+              placeholder="••••••••"
+              value={form.password}
+              onChange={set('password')}
+              {...aria('password')}
+            />
+            <button type="button" className="tl-eye" aria-label={show ? 'Hide passwords' : 'Show passwords'} onClick={() => setShow(s => !s)}>
+              {show ? <EyeOff size={15} /> : <Eye size={15} />}
+            </button>
+          </TermField>
+          <TermField id="reg-confirm" label="Confirm" glyph="#" error={errors.confirm}>
+            <input
+              id="reg-confirm"
+              type={show ? 'text' : 'password'}
+              autoComplete="new-password"
+              placeholder="••••••••"
+              value={form.confirm}
+              onChange={set('confirm')}
+              {...aria('confirm')}
+            />
+          </TermField>
+        </div>
+        <button type="submit" className="tl-submit" disabled={busy}>
+          {busy ? 'Submitting…' : 'Create account'}
+        </button>
+      </form>
+
+      <div className="tl-foot">
+        <span className="tl-await">
+          {busy ? 'submitting request' : 'awaiting details'}
+          <span className="tl-cursor" />
+        </span>
+        <p>
+          already registered? <Link to="/login">sign in</Link>
+        </p>
       </div>
-    </div>
+    </TerminalAuth>
   )
 }
